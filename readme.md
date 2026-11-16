@@ -1,178 +1,147 @@
-# Multi-Language Web Project
+Shop
 
-## Overview
+About the Project
 
-This project is a full-stack web application built using a combination of frontend and backend technologies.
-It integrates **5 different programming and scripting languages/technologies**:
+Shop is a fictional Black Market web application developed using HTML, CSS, JavaScript, PHP, and MySQL.
 
-* **HTML** – Structure and layout of the web pages
-* **CSS** – Styling and responsive design
-* **JavaScript** – Client-side interactivity and dynamic behavior
-* **PHP** – Server-side logic and backend functionality
-* **MySQL** – Database management and data storage
+The project simulates an online black market environment, combining frontend design with backend functionality and database management.
 
-The project was initially generated and structured with the assistance of the AI model **Alibaba Group's** **Qwen**, then refined and organized into a more complete project format.
+It was developed as a web development project and achieved 2nd place at Ferizaj CodeFest 2026.
 
----
+Achievement
 
-# Features
+2nd Place – Ferizaj CodeFest 2026
 
-* Responsive frontend interface
-* Interactive user experience using JavaScript
-* PHP-powered backend processing
-* MySQL database integration
-* Multi-language full-stack architecture
-* Organized project structure for scalability
+Shop was presented at Ferizaj CodeFest 2026, where it received second place.
 
----
+Features
 
-# Technologies Used
+- User authentication
+- Product management
+- Shopping cart functionality
+- Admin panel
+- Bank administration
+- MySQL database integration
+- Interactive frontend
 
-| Technology | Purpose                         |
-| ---------- | ------------------------------- |
-| HTML       | Page structure                  |
-| CSS        | Styling and layout              |
-| JavaScript | Dynamic frontend functionality  |
-| PHP        | Backend/server-side scripting   |
-| MySQL      | Database storage and management |
+Technologies Used
 
----
+- HTML – Structure of the website
+- CSS – Styling and layout
+- JavaScript – Frontend interactivity
+- PHP – Backend functionality
+- MySQL – Database management
 
-# Project Structure
+Project Structure
 
-```plaintext
-project-folder/
+Shop/
 │
-├── index.html
-├── style.css
-├── script.js
+├── personalProject/
+│
+├── admin.php
+├── admin_bank.php
+├── admin_products.php
+├── auth.php
+├── cart.php
 ├── config.php
-├── database.sql
-│
-├── assets/
-│   ├── images/
-│   └── icons/
-│
-├── includes/
-│   ├── header.php
-│   └── footer.php
+├── index.php
+├── neon_market.sql
+├── product.php
+├── test.php
 │
 └── README.md
-```
 
----
+Installation and Setup
 
-# Installation & Setup
+Requirements
 
-## Requirements
+To run this project locally, you need:
 
-Before running the project, make sure you have:
+- XAMPP or another local PHP server
+- PHP
+- MySQL
+- A web browser
 
-* PHP installed
-* MySQL installed
-* A local server environment such as:
+1. Clone the Repository
 
-  * XAMPP
-  * WAMP
-  * Laragon
+git clone https://github.com/Engjull0/Shop.git
 
----
+2. Move the Project
 
-## Setup Instructions
+Move the project folder into your local server directory.
 
-### 1. Clone or Download the Project
+For XAMPP, use:
 
-```bash
-git clone <repository-url>
-```
+C:\xampp\htdocs\Shop
 
-Or download the ZIP file and extract it.
+3. Set Up the Database
 
----
+1. Start Apache and MySQL using XAMPP.
+2. Open phpMyAdmin at "http://localhost/phpmyadmin".
+3. Create the required database.
+4. Import the "neon_market.sql" file.
 
-### 2. Move Project to Server Directory
+4. Configure the Database Connection
 
-Place the project folder inside your server directory:
+Open "config.php" and configure the database credentials.
 
-* XAMPP → `htdocs`
-* WAMP → `www`
+Example:
 
----
-
-### 3. Create the Database
-
-1. Open **phpMyAdmin**
-2. Create a new database
-3. Import the provided `.sql` file
-
----
-
-### 4. Configure Database Connection
-
-Edit the PHP configuration file:
-
-```php
 $host = "localhost";
 $user = "root";
 $password = "";
-$database = "your_database_name";
-```
+$database = "neon_market";
 
----
+Make sure the credentials match your local MySQL configuration.
 
-### 5. Start the Server
+5. Run the Project
 
-Start:
+Open your browser and navigate to:
 
-* Apache
-* MySQL
+http://localhost/Shop/
 
-from your local server control panel.
+The application should now run on your local server.
 
----
+Database
 
-### 6. Run the Project
+The project includes the following SQL file:
 
-Open your browser and visit:
+- "neon_market.sql" – Contains the database structure and initial data.
 
-```plaintext
-http://localhost/project-folder
-```
+The database connection is configured through "config.php".
 
----
+Purpose of the Project
 
-# Purpose of the Project
+The main purpose of this project is to demonstrate practical web development using frontend and backend technologies through a fictional Black Market platform.
 
-This project was created as a practical demonstration of combining multiple web technologies into a single functional application.
-It represents a foundational full-stack development project involving frontend design, backend logic, and database integration.
+It provides experience with PHP, MySQL, database integration, authentication, product management, and shopping cart functionality.
 
----
+Project Disclaimer
 
-# AI Assistance Disclosure
+Shop is a fictional Black Market simulation developed for educational and demonstration purposes. It does not represent a real marketplace or facilitate actual illegal transactions.
 
-Parts of this project were generated with the assistance of **Qwen**, an AI model developed by **Alibaba Group**.
+Future Improvements
 
-The project was later reviewed, modified, and organized into a structured implementation.
+- Improved user interface and responsiveness.
+- Enhanced security and input validation.
+- Additional product filtering options.
+- Improved database management.
+- Additional application functionality.
 
----
+AI Assistance
 
-# Future Improvements
+Parts of the project were initially generated with assistance from Qwen AI, developed by Alibaba Group, and later reviewed and refined.
 
-* User authentication system
-* Improved UI/UX
-* API integration
-* Better security practices
-* Mobile-first optimization
-* Deployment support
+Acknowledgments
 
----
+Special thanks to Ferizaj CodeFest 2026 for providing the opportunity to present this project and participate in the competition.
 
-# License
+Author
 
-This project is open for educational and personal use. Modify and distribute as needed.
+Engjull0
 
----
+GitHub: "https://github.com/Engjull0" (https://github.com/Engjull0)
 
-# Author
+License
 
-Developed as a multi-language full-stack web development project with AI-assisted generation and manual refinement.
+This project was created for educational and personal development purposes.
