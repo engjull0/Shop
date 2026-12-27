@@ -48,7 +48,26 @@ function isLoggedIn(): bool
 
 function isAdmin(): bool
 {
-    return ($_SESSION['role'] ?? null) === 'admin';
+    if (!isLoggedIn()) {
+        return false;
+    }
+
+    static $role = null;
+    if ($role === null) {
+        try {
+            global $pdo;
+            $statement = $pdo->prepare('SELECT role FROM users WHERE id = ?');
+            $statement->execute([$_SESSION['user_id']]);
+            $role = $statement->fetchColumn();
+            if (is_string($role)) {
+                $_SESSION['role'] = $role;
+            }
+        } catch (PDOException) {
+            $role = false;
+        }
+    }
+
+    return $role === 'admin';
 }
 
 $host = $env('DB_HOST', '127.0.0.1');
