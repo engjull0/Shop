@@ -1,206 +1,226 @@
 <?php
-require 'config.php';
-if (!isAdmin()) die("Access Denied.");
-
-// --- 1. HANDLE ACTIONS (POST) ---
-
-function redirectSelf() {
-    header("Location: admin_products.php");
-    exit;
+require __DIR__ . '/config.php';
+if (!isAdmin()) {
+    http_response_code(403);
+    exit('Administrator access required.');
 }
 
+$error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    
-    // A. Add or Update Product
+    requireCsrfToken();
+
     if (isset($_POST['save_product'])) {
-        $id = isset($_POST['product_id']) ? (int)$_POST['product_id'] : null;
-        $name = trim($_POST['name']);
-        $price = (float)$_POST['price'];
-        $desc = trim($_POST['description']);
-        $cat_id = (int)$_POST['category_id'];
-        
-        // Handle Image Upload
-        $image_name = null;
-        if (isset($_FILES['image']) && $_FILES['image']['error'] === 0) {
-            $allowed = ['jpg', 'jpeg', 'png', 'gif'];
-            $filename = $_FILES['image']['name'];
-            $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-            
-            if (in_array($ext, $allowed)) {
-                // Create unique name to prevent overwrites
-                $image_name = uniqid() . '.' . $ext;
-                $upload_path = 'uploads/' . $image_name;
-                
-                // Ensure uploads directory exists
-                if (!is_dir('uploads')) mkdir('uploads', 0777, true);
-                
-                move_uploaded_file($_FILES['image']['tmp_name'], $upload_path);
-            }
-        }
+        $id = filter_var($_POST['product_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $description = trim((string) ($_POST['description'] ?? ''));
+        $price = parseMoney($_POST['price'] ?? null);
+        $stock = filter_var($_POST['stock'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        $categoryInput = $_POST['category_id'] ?? '';
+        $categoryId = $categoryInput === ''
+            ? null
+            : filter_var($categoryInput, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
-        if ($id) {
-            // UPDATE Existing Product
-            if ($image_name) {
-                // If new image uploaded, update image column too
-                $stmt = $pdo->prepare("UPDATE products SET name=?, price=?, description=?, category_id=?, image=? WHERE id=?");
-                $stmt->execute([$name, $price, $desc, $cat_id, $image_name, $id]);
-            } else {
-                // Keep old image
-                $stmt = $pdo->prepare("UPDATE products SET name=?, price=?, description=?, category_id=? WHERE id=?");
-                $stmt->execute([$name, $price, $desc, $cat_id, $id]);
-            }
+        if ($name === '' || mb_strlen($name) > 100 || mb_strlen($description) > 10000
+            || $price === null || $stock === false || $categoryId === false) {
+            $error = 'Enter a name, non-negative price and stock, and valid category.';
+        } elseif (isset($_POST['product_id']) && $id === false) {
+            $error = 'Choose a valid product to update.';
         } else {
-            // INSERT New Product
-            if (!$image_name) $image_name = 'placeholder.jpg'; // Default image
-            $stmt = $pdo->prepare("INSERT INTO products (name, price, description, category_id, image) VALUES (?, ?, ?, ?, ?)");
-            $stmt->execute([$name, $price, $desc, $cat_id, $image_name]);
-        }
-        redirectSelf();
-    }
+            $imageName = null;
+            $upload = $_FILES['image'] ?? null;
+            if ($upload && $upload['error'] !== UPLOAD_ERR_NO_FILE) {
+                if ($upload['error'] !== UPLOAD_ERR_OK || $upload['size'] > 5 * 1024 * 1024
+                    || !is_uploaded_file($upload['tmp_name'])) {
+                    $error = 'Image upload failed. Choose an image smaller than 5 MB.';
+                } else {
+                    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($upload['tmp_name']);
+                    $extensions = [
+                        'image/jpeg' => 'jpg',
+                        'image/png' => 'png',
+                        'image/gif' => 'gif',
+                        'image/webp' => 'webp',
+                    ];
+                    if (!isset($extensions[$mime]) || getimagesize($upload['tmp_name']) === false) {
+                        $error = 'Upload a valid JPEG, PNG, GIF, or WebP image.';
+                    } else {
+                        $imageName = bin2hex(random_bytes(16)) . '.' . $extensions[$mime];
+                        $uploadDirectory = __DIR__ . '/uploads';
+                        if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
+                            $error = 'The image upload directory is unavailable.';
+                        } elseif (!move_uploaded_file($upload['tmp_name'], $uploadDirectory . '/' . $imageName)) {
+                            $error = 'The image could not be saved.';
+                        }
+                    }
+                }
+            }
 
-    // B. Delete Product
-    if (isset($_POST['delete_product'])) {
-        $id = (int)$_POST['product_id'];
-        
-        // Optional: Delete image file from server
-        $stmt = $pdo->prepare("SELECT image FROM products WHERE id = ?");
-        $stmt->execute([$id]);
-        $prod = $stmt->fetch();
-        if ($prod && $prod['image'] !== 'placeholder.jpg' && file_exists('uploads/' . $prod['image'])) {
-            unlink('uploads/' . $prod['image']);
-        }
+            if ($error === '') {
+                if ($categoryId !== null) {
+                    $categoryStatement = $pdo->prepare('SELECT id FROM categories WHERE id = ?');
+                    $categoryStatement->execute([$categoryId]);
+                    if (!$categoryStatement->fetchColumn()) {
+                        $error = 'Choose an existing category or leave the category blank.';
+                    }
+                }
+            }
 
-        $stmt = $pdo->prepare("DELETE FROM products WHERE id = ?");
-        $stmt->execute([$id]);
-        redirectSelf();
+            if ($error === '') {
+                if ($id !== false && $id !== null) {
+                    $statement = $pdo->prepare('SELECT image FROM products WHERE id = ?');
+                    $statement->execute([$id]);
+                    $oldImage = $statement->fetchColumn();
+                    if ($oldImage === false) {
+                        $error = 'The product no longer exists.';
+                    } elseif ($imageName !== null) {
+                        $pdo->prepare(
+                            'UPDATE products SET name = ?, description = ?, price = ?, stock = ?, category_id = ?, image = ? WHERE id = ?'
+                        )->execute([$name, $description, $price, $stock, $categoryId, $imageName, $id]);
+                        if ($oldImage && $oldImage !== 'placeholder.svg') {
+                            $oldPath = __DIR__ . '/uploads/' . basename($oldImage);
+                            if (is_file($oldPath)) {
+                                unlink($oldPath);
+                            }
+                        }
+                    } else {
+                        $pdo->prepare(
+                            'UPDATE products SET name = ?, description = ?, price = ?, stock = ?, category_id = ? WHERE id = ?'
+                        )->execute([$name, $description, $price, $stock, $categoryId, $id]);
+                    }
+                } else {
+                    $pdo->prepare(
+                        'INSERT INTO products (name, description, price, stock, category_id, image) VALUES (?, ?, ?, ?, ?, ?)'
+                    )->execute([$name, $description, $price, $stock, $categoryId, $imageName]);
+                }
+
+                if ($error === '') {
+                    header('Location: admin_products.php');
+                    exit;
+                }
+            }
+        }
+    } elseif (isset($_POST['delete_product'])) {
+        $id = filter_var($_POST['product_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id !== false) {
+            $statement = $pdo->prepare('SELECT image FROM products WHERE id = ?');
+            $statement->execute([$id]);
+            $image = $statement->fetchColumn();
+            try {
+                $pdo->prepare('DELETE FROM products WHERE id = ?')->execute([$id]);
+                if ($image && $image !== 'placeholder.svg') {
+                    $imagePath = __DIR__ . '/uploads/' . basename($image);
+                    if (is_file($imagePath)) {
+                        unlink($imagePath);
+                    }
+                }
+            } catch (PDOException $exception) {
+                if ($exception->getCode() === '23000') {
+                    $error = 'This product has order history and cannot be deleted.';
+                } else {
+                    throw $exception;
+                }
+            }
+        }
+        if ($error === '') {
+            header('Location: admin_products.php');
+            exit;
+        }
     }
 }
 
-// --- 2. FETCH DATA ---
-
-// Check if we are in "Edit Mode"
-$edit_product = null;
-if (isset($_GET['edit'])) {
-    $stmt = $pdo->prepare("SELECT * FROM products WHERE id = ?");
-    $stmt->execute([(int)$_GET['edit']]);
-    $edit_product = $stmt->fetch();
+$editProduct = null;
+$editId = filter_input(INPUT_GET, 'edit', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+if ($editId) {
+    $statement = $pdo->prepare('SELECT * FROM products WHERE id = ?');
+    $statement->execute([$editId]);
+    $editProduct = $statement->fetch();
 }
-
-$products = $pdo->query("SELECT p.*, c.name as cat_name FROM products p LEFT JOIN categories c ON p.category_id = c.id ORDER BY p.id DESC")->fetchAll();
-$categories = $pdo->query("SELECT * FROM categories")->fetchAll();
+$products = $pdo->query(
+    'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id ORDER BY p.id DESC'
+)->fetchAll();
+$categories = $pdo->query('SELECT id, name FROM categories ORDER BY name')->fetchAll();
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="assets/style.css">
-    <title>Manage Products</title>
-    <style>
-        .product-row img { width: 50px; height: 50px; object-fit: cover; border: 1px solid #0f0; }
-        .form-group { margin-bottom: 15px; }
-        .form-group label { display: block; margin-bottom: 5px; color: #0f0; }
-        .form-control { width: 100%; padding: 8px; background: #111; border: 1px solid #333; color: white; }
-        .admin-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        .admin-table th, .admin-table td { padding: 10px; border-bottom: 1px solid #333; text-align: left; }
-        .admin-table th { color: #0f0; }
-        .btn-delete { background: #ff4444; color: white; border: none; padding: 5px 10px; cursor: pointer; }
-        .btn-edit { background: #ffbb33; color: black; border: none; padding: 5px 10px; cursor: pointer; margin-right: 5px; }
-    </style>
+    <title>Manage products | Neon Market</title>
 </head>
-<body class="cyber-bg">
-    <div class="container">
-        <h1 class="neon-text">PRODUCT DATABASE</h1>
-        
-        <div style="display: flex; gap: 20px;">
-            
-            <!-- LEFT: ADD/EDIT FORM -->
-            <div style="flex: 1; background: rgba(0,0,0,0.5); padding: 20px; border: 1px solid #333;">
-                <h3><?= $edit_product ? 'Edit Item' : 'Add New Item' ?></h3>
-                <form method="POST" enctype="multipart/form-data">
-                    
-                    <?php if ($edit_product): ?>
-                        <input type="hidden" name="product_id" value="<?= $edit_product['id'] ?>">
-                    <?php endif; ?>
+<body>
+    <?php include __DIR__ . '/includes/header_nav.php'; ?>
+    <main class="container">
+        <p><a href="admin.php">&larr; Admin dashboard</a></p>
+        <h1 class="neon-text">Manage products</h1>
+        <?php if ($error !== ''): ?><p class="error-msg" role="alert"><?= e($error) ?></p><?php endif; ?>
 
-                    <div class="form-group">
-                        <label>Product Name</label>
-                        <input type="text" name="name" class="form-control" required 
-                               value="<?= htmlspecialchars($edit_product['name'] ?? '') ?>">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Price (BTC)</label>
-                        <input type="number" step="0.000001" name="price" class="form-control" required 
-                               value="<?= $edit_product['price'] ?? '' ?>">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Category</label>
-                        <select name="category_id" class="form-control">
-                            <?php foreach ($categories as $cat): ?>
-                                <option value="<?= $cat['id'] ?>" 
-                                    <?= (isset($edit_product) && $edit_product['category_id'] == $cat['id']) ? 'selected' : '' ?>>
-                                    <?= htmlspecialchars($cat['name']) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Description</label>
-                        <textarea name="description" class="form-control" rows="4"><?= htmlspecialchars($edit_product['description'] ?? '') ?></textarea>
-                    </div>
-
-                    <div class="form-group">
-                        <label>Image</label>
-                        <input type="file" name="image" class="form-control">
-                        <?php if ($edit_product && $edit_product['image']): ?>
-                            <img src="uploads/<?= $edit_product['image'] ?>" style="width: 50px; margin-top: 5px;">
-                        <?php endif; ?>
-                    </div>
-
-                    <button type="submit" name="save_product" class="neon-btn-small">
-                        <?= $edit_product ? 'Update Product' : 'Add Product' ?>
-                    </button>
-                    
-                    <?php if ($edit_product): ?>
-                        <a href="admin_products.php" style="color: #fff; margin-left: 10px;">Cancel</a>
-                    <?php endif; ?>
-                </form>
-            </div>
-
-            <!-- RIGHT: PRODUCT LIST -->
-            <div style="flex: 2;">
-                <table class="admin-table">
-                    <thead>
-                        <tr>
-                            <th>Img</th>
-                            <th>Name</th>
-                            <th>Category</th>
-                            <th>Price</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($products as $prod): ?>
-                        <tr>
-                            <td><img src="uploads/<?= $prod['image'] ?: 'placeholder.jpg' ?>" alt="img"></td>
-                            <td><?= htmlspecialchars($prod['name']) ?></td>
-                            <td><?= htmlspecialchars($prod['cat_name']) ?></td>
-                            <td><?= $prod['price'] ?> BTC</td>
-                            <td>
-                                <a href="admin_products.php?edit=<?= $prod['id'] ?>" class="btn-edit">Edit</a>
-                                <form method="POST" style="display:inline;" onsubmit="return confirm('Delete this item?');">
-                                    <input type="hidden" name="product_id" value="<?= $prod['id'] ?>">
-                                    <button type="submit" name="delete_product" class="btn-delete">Delete</button>
-                                </form>
-                            </td>
-                        </tr>
+        <section class="auth-box">
+            <h2><?= $editProduct ? 'Edit product' : 'Add product' ?></h2>
+            <form method="post" enctype="multipart/form-data">
+                <?= csrfField() ?>
+                <?php if ($editProduct): ?><input type="hidden" name="product_id" value="<?= (int) $editProduct['id'] ?>"><?php endif; ?>
+                <div class="form-group">
+                    <label for="name">Name</label>
+                    <input id="name" class="form-control" name="name" maxlength="100" value="<?= e($editProduct['name'] ?? '') ?>" required>
+                </div>
+                <div class="form-group">
+                    <label for="price">Price (BTC)</label>
+                    <input id="price" class="form-control" type="number" name="price" min="0" step="0.01" value="<?= e($editProduct['price'] ?? '') ?>" required>
+                </div>
+                <div class="form-group">
+                    <label for="stock">Stock</label>
+                    <input id="stock" class="form-control" type="number" name="stock" min="0" value="<?= e($editProduct['stock'] ?? '0') ?>" required>
+                </div>
+                <div class="form-group">
+                    <label for="category">Category</label>
+                    <select id="category" class="form-control" name="category_id">
+                        <option value="">Uncategorized</option>
+                        <?php foreach ($categories as $category): ?>
+                            <option value="<?= (int) $category['id'] ?>" <?= (string) ($editProduct['category_id'] ?? '') === (string) $category['id'] ? 'selected' : '' ?>>
+                                <?= e($category['name']) ?>
+                            </option>
                         <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="description">Description</label>
+                    <textarea id="description" class="form-control" name="description" rows="4" maxlength="10000"><?= e($editProduct['description'] ?? '') ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="image">Product image (JPEG, PNG, GIF, or WebP; up to 5 MB)</label>
+                    <input id="image" type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp">
+                </div>
+                <button type="submit" name="save_product" class="neon-btn"><?= $editProduct ? 'Update product' : 'Add product' ?></button>
+                <?php if ($editProduct): ?><a href="admin_products.php">Cancel</a><?php endif; ?>
+            </form>
+        </section>
+
+        <h2>Product list</h2>
+        <div class="table-wrap">
+            <table class="admin-table">
+                <thead><tr><th>Image</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead>
+                <tbody>
+                <?php foreach ($products as $product): ?>
+                    <tr>
+                        <td><img src="<?= e(productImageUrl($product['image'])) ?>" alt=""></td>
+                        <td><?= e($product['name']) ?></td>
+                        <td><?= e($product['category_name'] ?? 'Uncategorized') ?></td>
+                        <td><?= number_format((float) $product['price'], 2) ?> BTC</td>
+                        <td><?= (int) $product['stock'] ?></td>
+                        <td>
+                            <a class="neon-btn-small" href="admin_products.php?edit=<?= (int) $product['id'] ?>">Edit</a>
+                            <form method="post" class="inline-form" onsubmit="return confirm('Delete this product? Orders referring to it must be retained.');">
+                                <?= csrfField() ?>
+                                <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
+                                <button type="submit" name="delete_product" class="neon-btn-danger">Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
         </div>
-    </div>
+    </main>
+    <?php include __DIR__ . '/includes/footer.php'; ?>
 </body>
 </html>

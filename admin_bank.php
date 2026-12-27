@@ -1,78 +1,82 @@
 <?php
-require 'config.php';
-if (!isAdmin()) die("Access Denied.");
+require __DIR__ . '/config.php';
+if (!isAdmin()) {
+    http_response_code(403);
+    exit('Administrator access required.');
+}
 
-// Handle Top-Up
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['top_up'])) {
-    $user_id = (int)$_POST['user_id'];
-    $amount = (float)$_POST['amount'];
-    
-    if ($amount > 0) {
-        $stmt = $pdo->prepare("UPDATE users SET balance = balance + ? WHERE id = ?");
-        $stmt->execute([$amount, $user_id]);
-        $msg = "Successfully added $amount BTC to User ID $user_id";
+$message = '';
+$messageType = 'error';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireCsrfToken();
+    $userId = filter_var($_POST['user_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $amount = parseMoney($_POST['amount'] ?? null);
+
+    if ($userId === false || $amount === null || (float) $amount <= 0 || (float) $amount > 1000000) {
+        $message = 'Choose a user and enter an amount greater than 0 and no more than 1,000,000 BTC.';
+    } else {
+        $statement = $pdo->prepare('UPDATE users SET balance = balance + ? WHERE id = ?');
+        $statement->execute([$amount, $userId]);
+        if ($statement->rowCount() !== 1) {
+            $message = 'The selected account does not exist.';
+        } else {
+            $message = 'Demo balance updated.';
+            $messageType = 'success';
+        }
     }
 }
 
-// Fetch all users with their current balance
-$users = $pdo->query("SELECT id, username, email, balance FROM users ORDER BY id ASC")->fetchAll();
+$users = $pdo->query('SELECT id, username, email, balance FROM users ORDER BY id')->fetchAll();
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="assets/style.css">
-    <title>Admin Bank</title>
-    <style>
-        .bank-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-        .bank-table th, .bank-table td { padding: 10px; border-bottom: 1px solid #333; text-align: left; }
-        .bank-table th { color: #0f0; }
-        .positive { color: #0f0; }
-    </style>
+    <title>Demo balances | Neon Market</title>
 </head>
-<body class="cyber-bg">
-    <div class="container">
-        <h1 class="neon-text">CENTRAL BANK CONSOLE</h1>
-        
-        <?php if(isset($msg)): ?>
-            <div style="color: #0f0; margin-bottom: 15px;"><?= $msg ?></div>
-        <?php endif; ?>
+<body>
+    <?php include __DIR__ . '/includes/header_nav.php'; ?>
+    <main class="container">
+        <p><a href="admin.php">&larr; Admin dashboard</a></p>
+        <h1 class="neon-text">Demo balances</h1>
+        <p>Balances are a local application demo only; this page does not transfer or process real funds.</p>
+        <?php if ($message !== ''): ?><p class="<?= e($messageType) ?>-msg" role="status"><?= e($message) ?></p><?php endif; ?>
 
-        <div style="background: rgba(0,0,0,0.5); padding: 20px; border: 1px solid #333; max-width: 500px;">
-            <h3>Inject Funds</h3>
-            <form method="POST">
-                <div style="margin-bottom: 15px;">
-                    <label>Select User:</label>
-                    <select name="user_id" style="width: 100%; padding: 8px; background: #111; color: white; border: 1px solid #333;">
-                        <?php foreach ($users as $user): ?>
-                            <option value="<?= $user['id'] ?>">
-                                <?= htmlspecialchars($user['username']) ?> (Current: <?= $user['balance'] ?> BTC)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                
-                <div style="margin-bottom: 15px;">
-                    <label>Amount (BTC):</label>
-                    <input type="number" step="0.01" name="amount" class="form-control" required placeholder="0.00">
-                </div>
-
-                <button type="submit" name="top_up" class="neon-btn-small">Transfer Funds</button>
+        <section class="auth-box">
+            <h2>Add demo balance</h2>
+            <form method="post">
+                <?= csrfField() ?>
+                <label for="user">Account</label>
+                <select id="user" name="user_id" required>
+                    <option value="">Select an account</option>
+                    <?php foreach ($users as $user): ?>
+                        <option value="<?= (int) $user['id'] ?>"><?= e($user['username']) ?> (<?= number_format((float) $user['balance'], 2) ?> BTC)</option>
+                    <?php endforeach; ?>
+                </select>
+                <label for="amount">Amount (BTC)</label>
+                <input id="amount" type="number" name="amount" min="0.01" max="1000000" step="0.01" required>
+                <button type="submit" class="neon-btn">Add demo balance</button>
             </form>
-        </div>
+        </section>
 
-        <h2>User Ledger</h2>
-        <table class="bank-table">
-            <tr><th>ID</th><th>Username</th><th>Email</th><th>Balance</th></tr>
-            <?php foreach ($users as $user): ?>
-            <tr>
-                <td><?= $user['id'] ?></td>
-                <td><?= htmlspecialchars($user['username']) ?></td>
-                <td><?= htmlspecialchars($user['email']) ?></td>
-                <td class="positive"><?= number_format($user['balance'], 2) ?> BTC</td>
-            </tr>
-            <?php endforeach; ?>
-        </table>
-    </div>
+        <h2>Account balances</h2>
+        <div class="table-wrap">
+            <table class="bank-table">
+                <thead><tr><th>Username</th><th>Email</th><th>Balance</th></tr></thead>
+                <tbody>
+                <?php foreach ($users as $user): ?>
+                    <tr>
+                        <td><?= e($user['username']) ?></td>
+                        <td><?= e($user['email']) ?></td>
+                        <td><?= number_format((float) $user['balance'], 2) ?> BTC</td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </main>
+    <?php include __DIR__ . '/includes/footer.php'; ?>
 </body>
 </html>

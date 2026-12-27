@@ -1,0 +1,9 @@
+.git
+.env
+.DS_Store
+uploads/*
+!uploads/.htaccess
+!uploads/.gitkeep
+!uploads/6a148003dd064.jpg
+!uploads/6a14801e7828a.jpg
+!uploads/6a4b81614a547.png

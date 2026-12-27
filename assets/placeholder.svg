@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480">
+  <rect width="640" height="480" fill="#111"/>
+  <path d="M170 340h300l-25-190H195z" fill="none" stroke="#00f3ff" stroke-width="8"/>
+  <circle cx="320" cy="245" r="52" fill="none" stroke="#ff00ff" stroke-width="8"/>
+  <text x="320" y="410" fill="#e0e0e0" font-family="monospace" font-size="24" text-anchor="middle">NEON MARKET</text>
+</svg>

@@ -1,84 +1,110 @@
 <?php
-require 'config.php';
+require __DIR__ . '/config.php';
 
 $message = '';
+$messageType = 'error';
 
-// Handle Logout
-if (isset($_GET['action']) && $_GET['action'] === 'logout') {
-    session_destroy();
-    header('Location: index.php');
-    exit;
-}
-
-// Handle Login/Register POST
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireCsrfToken();
     $action = $_POST['action'] ?? '';
 
-    if ($action === 'login') {
-        $email = clean($_POST['email']);
-        $password = $_POST['password'];
+    if ($action === 'logout' && isLoggedIn()) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        header('Location: index.php');
+        exit;
+    }
 
-        $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
-        $stmt->execute([$email]);
-        $user = $stmt->fetch();
+    if ($action === 'login') {
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+
+        $statement = $pdo->prepare('SELECT id, password, role FROM users WHERE email = ?');
+        $statement->execute([$email]);
+        $user = $statement->fetch();
 
         if ($user && password_verify($password, $user['password'])) {
-            $_SESSION['user_id'] = $user['id'];
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = (int) $user['id'];
             $_SESSION['role'] = $user['role'];
             header('Location: index.php');
             exit;
-        } else {
-            $message = "Invalid credentials.";
         }
-    } elseif ($action === 'register') {
-        $username = clean($_POST['username']);
-        $email = clean($_POST['email']);
-        $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
 
-        try {
-            $stmt = $pdo->prepare("INSERT INTO users (username, email, password) VALUES (?, ?, ?)");
-            $stmt->execute([$username, $email, $password]);
-            $message = "Registration successful! Please login.";
-        } catch (Exception $e) {
-            $message = "Email already exists.";
+        $message = 'Invalid email or password.';
+    } elseif ($action === 'register') {
+        $username = trim((string) ($_POST['username'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+
+        if ($username === '' || mb_strlen($username) > 50) {
+            $message = 'Choose a username between 1 and 50 characters.';
+        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 100) {
+            $message = 'Enter a valid email address (maximum 100 characters).';
+        } elseif (strlen($password) < 10 || strlen($password) > 4096) {
+            $message = 'Password must be at least 10 characters long.';
+        } else {
+            $passwordHash = password_hash($password, PASSWORD_DEFAULT);
+            try {
+                $statement = $pdo->prepare('INSERT INTO users (username, email, password) VALUES (?, ?, ?)');
+                $statement->execute([$username, $email, $passwordHash]);
+                $message = 'Registration successful. You can now sign in.';
+                $messageType = 'success';
+            } catch (PDOException $exception) {
+                if ($exception->getCode() === '23000') {
+                    $message = 'That username or email address is already in use.';
+                } else {
+                    throw $exception;
+                }
+            }
         }
     }
 }
 ?>
-
-<!-- Simple Auth UI -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="assets/style.css">
-    <title>Neon Market - Access</title>
+    <title>Sign in | Neon Market</title>
 </head>
-<body class="cyber-bg">
-    <div class="container">
-  
-        <h1 class="neon-text">SYSTEM ACCESS</h1>
-        <?php if ($message): ?><p class="alert"><?= $message ?></p><?php endif; ?>
-        
-        <div class="auth-box">
-            <h3>Login</h3>
-            <form method="POST">
-                <input type="hidden" name="action" value="login">
-                <input type="email" name="email" placeholder="Email" required>
-                <input type="password" name="password" placeholder="Password" required>
-                <button type="submit" class="neon-btn">Connect</button>
-            </form>
-        </div>
+<body>
+    <?php include __DIR__ . '/includes/header_nav.php'; ?>
+    <main class="container">
+        <h1 class="neon-text">Account access</h1>
+        <?php if ($message !== ''): ?>
+            <p class="<?= e($messageType) ?>-msg" role="status"><?= e($message) ?></p>
+        <?php endif; ?>
 
-        <div class="auth-box">
-            <h3>New Identity</h3>
-            <form method="POST">
-                <input type="hidden" name="action" value="register">
-                <input type="text" name="username" placeholder="Username" required>
-                <input type="email" name="email" placeholder="Email" required>
-                <input type="password" name="password" placeholder="Password" required>
-                <button type="submit" class="neon-btn-secondary">Register</button>
+        <section class="auth-box" aria-labelledby="login-heading">
+            <h2 id="login-heading">Sign in</h2>
+            <form method="post">
+                <?= csrfField() ?>
+                <input type="hidden" name="action" value="login">
+                <label for="login-email">Email</label>
+                <input id="login-email" type="email" name="email" autocomplete="email" maxlength="100" required>
+                <label for="login-password">Password</label>
+                <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+                <button type="submit" class="neon-btn">Sign in</button>
             </form>
-        </div>
-    </div>
+        </section>
+
+        <section class="auth-box" aria-labelledby="register-heading">
+            <h2 id="register-heading">Create an account</h2>
+            <form method="post">
+                <?= csrfField() ?>
+                <input type="hidden" name="action" value="register">
+                <label for="register-username">Username</label>
+                <input id="register-username" type="text" name="username" autocomplete="username" maxlength="50" required>
+                <label for="register-email">Email</label>
+                <input id="register-email" type="email" name="email" autocomplete="email" maxlength="100" required>
+                <label for="register-password">Password (at least 10 characters)</label>
+                <input id="register-password" type="password" name="password" autocomplete="new-password" minlength="10" maxlength="4096" required>
+                <button type="submit" class="neon-btn">Register</button>
+            </form>
+        </section>
+    </main>
+    <?php include __DIR__ . '/includes/footer.php'; ?>
 </body>
 </html>
