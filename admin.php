@@ -59,10 +59,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['delete_order'])) {
         $id = filter_var($_POST['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($id !== false) {
-            $pdo->beginTransaction();
-            $pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$id]);
-            $pdo->prepare('DELETE FROM orders WHERE id = ?')->execute([$id]);
-            $pdo->commit();
+            try {
+                $pdo->beginTransaction();
+                $pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$id]);
+                $pdo->prepare('DELETE FROM orders WHERE id = ?')->execute([$id]);
+                $pdo->commit();
+            } catch (PDOException $exception) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $exception;
+            }
         }
         header('Location: admin.php');
         exit;
