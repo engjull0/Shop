@@ -1,185 +1,190 @@
 <?php
-require 'config.php';
-if (!isAdmin()) die("Access Denied.");
-
-// --- 1. HANDLE ACTIONS (POST) ---
-
-// Helper to redirect safely
-function redirectSelf() {
-    header("Location: " . $_SERVER['PHP_SELF']);
-    exit;
+require __DIR__ . '/config.php';
+if (!isAdmin()) {
+    http_response_code(403);
+    exit('Administrator access required.');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    
-    // A. Add Category
-    if (isset($_POST['add_cat'])) {
-        $name = trim($_POST['cat_name']); // Trim whitespace
-        if (!empty($name)) {
-            $stmt = $pdo->prepare("INSERT INTO categories (name) VALUES (?)");
-            $stmt->execute([$name]);
+    requireCsrfToken();
+
+    if (isset($_POST['add_cat']) || isset($_POST['edit_cat'])) {
+        $name = trim((string) ($_POST['cat_name'] ?? ''));
+        if ($name === '' || mb_strlen($name) > 50) {
+            setFlash('admin_error', 'Category names must be between 1 and 50 characters.');
+        } else {
+            try {
+                if (isset($_POST['add_cat'])) {
+                    $pdo->prepare('INSERT INTO categories (name) VALUES (?)')->execute([$name]);
+                } else {
+                    $id = filter_var($_POST['cat_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                    if ($id === false) {
+                        setFlash('admin_error', 'Choose a valid category.');
+                    } else {
+                        $pdo->prepare('UPDATE categories SET name = ? WHERE id = ?')->execute([$name, $id]);
+                    }
+                }
+            } catch (PDOException $exception) {
+                if ($exception->getCode() === '23000') {
+                    setFlash('admin_error', 'A category with that name already exists.');
+                } else {
+                    throw $exception;
+                }
+            }
         }
-        redirectSelf(); // Prevents reload bug
+        header('Location: admin.php');
+        exit;
     }
 
-    // B. Edit Category
-    if (isset($_POST['edit_cat'])) {
-        $id = (int)$_POST['cat_id'];
-        $name = trim($_POST['cat_name']);
-        if (!empty($name)) {
-            $stmt = $pdo->prepare("UPDATE categories SET name = ? WHERE id = ?");
-            $stmt->execute([$name, $id]);
-        }
-        redirectSelf();
-    }
-
-    // C. Delete Category
     if (isset($_POST['delete_cat'])) {
-        $id = (int)$_POST['cat_id'];
-        $stmt = $pdo->prepare("DELETE FROM categories WHERE id = ?");
-        $stmt->execute([$id]);
-        redirectSelf();
+        $id = filter_var($_POST['cat_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id !== false) {
+            $pdo->prepare('DELETE FROM categories WHERE id = ?')->execute([$id]);
+        }
+        header('Location: admin.php');
+        exit;
     }
 
-  
     if (isset($_POST['update_order'])) {
-        $oid = (int)$_POST['order_id'];
-        $status = $_POST['status'];
-        $stmt = $pdo->prepare("UPDATE orders SET status = ? WHERE id = ?");
-        $stmt->execute([$status, $oid]);
-        redirectSelf();
+        $id = filter_var($_POST['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $status = $_POST['status'] ?? '';
+        $allowedStatuses = ['pending', 'shipped', 'delivered', 'cancelled'];
+        if ($id !== false && in_array($status, $allowedStatuses, true)) {
+            $pdo->prepare('UPDATE orders SET status = ? WHERE id = ?')->execute([$status, $id]);
+        }
+        header('Location: admin.php');
+        exit;
     }
-    
-    // E. Delete Order
+
     if (isset($_POST['delete_order'])) {
-        $id = (int)$_POST['order_id'];
-        $stmt = $pdo->prepare("DELETE FROM orders WHERE id = ?");
-        $stmt->execute([$id]);
-        redirectSelf();
+        $id = filter_var($_POST['order_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id !== false) {
+            $pdo->beginTransaction();
+            $pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM orders WHERE id = ?')->execute([$id]);
+            $pdo->commit();
+        }
+        header('Location: admin.php');
+        exit;
     }
 }
 
-// --- 2. FETCH DATA (GET) ---
-$orders = $pdo->query("SELECT o.*, u.username FROM orders o JOIN users u ON o.user_id = u.id ORDER BY o.created_at DESC")->fetchAll();
-$categories = $pdo->query("SELECT * FROM categories ORDER BY id ASC")->fetchAll();
+$error = takeFlash('admin_error');
+$orders = $pdo->query(
+    'SELECT o.*, u.username FROM orders o JOIN users u ON o.user_id = u.id ORDER BY o.created_at DESC'
+)->fetchAll();
+$categories = $pdo->query('SELECT id, name FROM categories ORDER BY name')->fetchAll();
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="assets/style.css">
-    <title>Admin Panel</title>
-    <style>
-        /* Added styles for better layout of buttons */
-        .action-bar { margin-bottom: 15px; display: flex; gap: 10px; align-items: center; }
-        .cat-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #333; }
-        .danger-btn { background: #ff4444; color: white; border: none; padding: 5px 10px; cursor: pointer; }
-        .edit-btn { background: #ffbb33; color: black; border: none; padding: 5px 10px; cursor: pointer; margin-right: 5px; }
-        .inline-form { display: inline-block; margin: 0; }
-        
-        /* Simple Modal Style for Editing */
-        .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); display: none; justify-content: center; align-items: center; z-index: 1000; }
-        .modal-box { background: #1a1a1a; padding: 20px; border: 1px solid #0f0; width: 300px; }
-    </style>
+    <title>Admin dashboard | Neon Market</title>
 </head>
-<body class="cyber-bg">
-    <div class="container">
-        <h1 class="neon-text">ADMIN CONSOLE</h1>
-        <a href="admin_products.php"><i class="fas fa-box"></i> Manage Products</a>
-        <a href="admin_bank.php"><i class="fas fa-box"></i> Manage Bank</a>
-        <!-- MANAGE CATEGORIES -->
-        <h2>Manage Categories</h2>
-        
-        <!-- Add Form -->
-        <form method="POST" class="action-bar">
-            <input type="text" name="cat_name" placeholder="New Category Name" required>
-            <button name="add_cat" class="neon-btn-small">Add Category</button>
-        </form>
+<body>
+    <?php include __DIR__ . '/includes/header_nav.php'; ?>
+    <main class="container admin-layout">
+        <aside class="sidebar">
+            <h2>Admin</h2>
+            <nav aria-label="Administration">
+                <a href="admin.php">Dashboard</a>
+                <a href="admin_products.php">Products</a>
+                <a href="admin_bank.php">Demo balances</a>
+            </nav>
+        </aside>
+        <section class="admin-content">
+            <h1 class="neon-text">Dashboard</h1>
+            <?php if ($error): ?><p class="error-msg" role="alert"><?= e($error) ?></p><?php endif; ?>
 
-        <div class="category-list">
-            <?php foreach ($categories as $cat): ?>
-                <div class="cat-item">
-                    <span><?= htmlspecialchars($cat['name']) ?></span>
-                    
-                    <div>
-                        <!-- Edit Button (Opens JS Modal) -->
-                        <button onclick="openEditModal(<?= $cat['id'] ?>, '<?= htmlspecialchars($cat['name'], ENT_QUOTES) ?>')" class="edit-btn">Edit</button>
-                        
-                        <!-- Delete Form -->
-                        <form method="POST" class="inline-form" onsubmit="return confirm('Delete this category?');">
-                            <input type="hidden" name="cat_id" value="<?= $cat['id'] ?>">
-                            <button type="submit" name="delete_cat" class="danger-btn">Delete</button>
-                        </form>
-                    </div>
-                </div>
-            <?php endforeach; ?>
-        </div>
-
-        <hr style="border-color: #333; margin: 30px 0;">
-
-        <!-- RECENT TRANSACTIONS -->
-        <h2>Recent Transactions</h2>
-        <table class="cyber-table">
-            <thead>
-                <tr><th>ID</th><th>User</th><th>Total</th><th>Status</th><th>Actions</th></tr>
-            </thead>
-            <tbody>
-            <?php foreach ($orders as $order): ?>
-            <tr>
-                <td><?= $order['id'] ?></td>
-                <td><?= htmlspecialchars($order['username']) ?></td>
-                <td><?= $order['total'] ?></td>
-                <td><?= ucfirst($order['status']) ?></td>
-                <td>
-                    <div style="display:flex; gap:5px;">
-                        <!-- Update Status Form -->
-                        <form method="POST" class="inline-form">
-                            <input type="hidden" name="order_id" value="<?= $order['id'] ?>">
-                            <select name="status" onchange="this.form.submit()" style="padding: 5px;">
-                                <option value="pending" <?= $order['status']=='pending'?'selected':'' ?>>Pending</option>
-                                <option value="shipped" <?= $order['status']=='shipped'?'selected':'' ?>>Shipped</option>
-                                <option value="delivered" <?= $order['status']=='delivered'?'selected':'' ?>>Delivered</option>
-                            </select>
-                            <noscript><button name="update_order" class="neon-btn-small">Go</button></noscript>
-                        </form>
-
-                        <!-- Delete Order Form -->
-                        <form method="POST" class="inline-form" onsubmit="return confirm('Delete this order record?');">
-                            <input type="hidden" name="order_id" value="<?= $order['id'] ?>">
-                            <button type="submit" name="delete_order" class="danger-btn">X</button>
-                        </form>
-                    </div>
-                </td>
-            </tr>
-            <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-
-    <!-- EDIT MODAL (Hidden by default) -->
-    <div id="editModal" class="modal-overlay">
-        <div class="modal-box">
-            <h3 style="margin-top:0">Edit Category</h3>
-            <form method="POST">
-                <input type="hidden" name="cat_id" id="edit_cat_id">
-                <input type="text" name="cat_name" id="edit_cat_name" style="width: 90%; margin-bottom: 10px;" required>
-                <div style="text-align: right;">
-                    <button type="button" onclick="closeEditModal()" style="background:transparent; color:#fff; border:none; cursor:pointer;">Cancel</button>
-                    <button type="submit" name="edit_cat" class="neon-btn-small">Save</button>
-                </div>
+            <h2>Categories</h2>
+            <form method="post" class="action-bar">
+                <?= csrfField() ?>
+                <label class="sr-only" for="new-category">New category</label>
+                <input id="new-category" type="text" name="cat_name" maxlength="50" placeholder="New category name" required>
+                <button type="submit" name="add_cat" class="neon-btn-small">Add category</button>
             </form>
-        </div>
-    </div>
+            <div class="category-list">
+                <?php foreach ($categories as $category): ?>
+                    <div class="cat-item">
+                        <span><?= e($category['name']) ?></span>
+                        <div>
+                            <button type="button" class="edit-btn" data-category-id="<?= (int) $category['id'] ?>" data-category-name="<?= e($category['name']) ?>">Edit</button>
+                            <form method="post" class="inline-form" onsubmit="return confirm('Delete this category? Products will remain uncategorized.');">
+                                <?= csrfField() ?>
+                                <input type="hidden" name="cat_id" value="<?= (int) $category['id'] ?>">
+                                <button type="submit" name="delete_cat" class="neon-btn-danger">Delete</button>
+                            </form>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
 
+            <div id="editModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+                <div class="modal-box">
+                    <h2 id="edit-title">Edit category</h2>
+                    <form method="post">
+                        <?= csrfField() ?>
+                        <input type="hidden" name="cat_id" id="edit-category-id">
+                        <label for="edit-category-name">Name</label>
+                        <input id="edit-category-name" type="text" name="cat_name" maxlength="50" required>
+                        <button type="button" id="close-edit" class="neon-btn-small">Cancel</button>
+                        <button type="submit" name="edit_cat" class="neon-btn-small">Save</button>
+                    </form>
+                </div>
+            </div>
+
+            <h2>Orders</h2>
+            <div class="table-wrap">
+                <table class="cyber-table">
+                    <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($orders as $order): ?>
+                        <tr>
+                            <td>#<?= (int) $order['id'] ?></td>
+                            <td><?= e($order['username']) ?></td>
+                            <td><?= number_format((float) $order['total'], 2) ?> BTC</td>
+                            <td><?= e(ucfirst($order['status'])) ?></td>
+                            <td>
+                                <form method="post" class="inline-form">
+                                    <?= csrfField() ?>
+                                    <input type="hidden" name="order_id" value="<?= (int) $order['id'] ?>">
+                                    <label class="sr-only" for="status-<?= (int) $order['id'] ?>">Order status</label>
+                                    <select id="status-<?= (int) $order['id'] ?>" name="status">
+                                        <?php foreach (['pending', 'shipped', 'delivered', 'cancelled'] as $status): ?>
+                                            <option value="<?= e($status) ?>" <?= $order['status'] === $status ? 'selected' : '' ?>><?= e(ucfirst($status)) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <button type="submit" name="update_order" class="neon-btn-small">Save</button>
+                                </form>
+                                <form method="post" class="inline-form" onsubmit="return confirm('Permanently delete this order?');">
+                                    <?= csrfField() ?>
+                                    <input type="hidden" name="order_id" value="<?= (int) $order['id'] ?>">
+                                    <button type="submit" name="delete_order" class="neon-btn-danger">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+    <?php include __DIR__ . '/includes/footer.php'; ?>
     <script>
-        function openEditModal(id, name) {
-            document.getElementById('edit_cat_id').value = id;
-            document.getElementById('edit_cat_name').value = name;
-            document.getElementById('editModal').style.display = 'flex';
-        }
-        function closeEditModal() {
-            document.getElementById('editModal').style.display = 'none';
-        }
+        const modal = document.getElementById('editModal');
+        document.querySelectorAll('[data-category-id]').forEach((button) => {
+            button.addEventListener('click', () => {
+                document.getElementById('edit-category-id').value = button.dataset.categoryId;
+                document.getElementById('edit-category-name').value = button.dataset.categoryName;
+                modal.style.display = 'flex';
+                document.getElementById('edit-category-name').focus();
+            });
+        });
+        document.getElementById('close-edit').addEventListener('click', () => {
+            modal.style.display = 'none';
+        });
     </script>
 </body>
 </html>
